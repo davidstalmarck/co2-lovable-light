@@ -1,0 +1,137 @@
+<title>CO2 Lovable Light</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: one dark bench — the 3x3 grid as the hero, a legend for the three columns, the CO2 control under it. */
+:root {
+  --bg: #0d0c12; --panel: #17151f; --line: #2a2735; --fg: #ece9f4; --muted: #9a95ab; --accent: #ff3d7f;
+  --display: "Space Grotesk", system-ui, sans-serif; --body: "Inter", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+html, body { background: var(--bg); color: var(--fg); font-family: var(--body); }
+main { max-width: 560px; margin: 0 auto; padding-block: 28px 40px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 20px; }
+h1 { font-family: var(--display); font-weight: 600; font-size: 1.5rem; margin: 0; text-wrap: balance; }
+p.sub { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
+.stage { background: #050408; border: 1px solid var(--line); border-radius: 14px; display: grid; gap: 10px; justify-items: center; padding: 18px; }
+canvas { width: min(100%, 360px); aspect-ratio: 1; max-width: 100%; display: block; }
+.legend { width: min(100%, 360px); display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; font: 500 .72rem var(--display); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ctl { display: grid; gap: 12px; }
+.read { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ppm { font-family: var(--mono); font-size: 2rem; font-variant-numeric: tabular-nums; }
+.ppm small { font-size: .9rem; color: var(--muted); margin-left: 4px; }
+.state { font-family: var(--display); font-weight: 600; padding: 4px 12px; border-radius: 999px; border: 1px solid currentColor; background: var(--panel); }
+.trend { font-family: var(--mono); font-size: .85rem; color: var(--muted); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.scale { position: relative; height: 10px; border-radius: 5px;
+  background: linear-gradient(90deg, #9b3cff 0%, #ff6a1a 34%, #ff6a00 46%, #ff6a00 48%, #ff0a0a 52%, #ff0a0a 100%); }
+.ticks { position: relative; height: 18px; font-family: var(--mono); font-size: .7rem; color: var(--muted); }
+.ticks span { position: absolute; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+button { font: 500 .85rem var(--body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { color: var(--muted); font-size: .85rem; line-height: 1.5; margin: 0; }
+</style>
+
+<main>
+  <header>
+    <h1>CO2 Lovable Light</h1>
+    <p class="sub">The same animation code as the firmware. Calm: the Lovable heart in its gradient, orange through pink and purple to blue, with soft bands of light rising through it. From 1250 ppm: all orange, a little brighter, swaying. Above 1500: red, bright, swaying a lot.</p>
+  </header>
+  <div class="stage">
+    <canvas id="c" width="720" height="720" aria-label="Simulated 3x3 LED grid"></canvas>
+    
+  </div>
+  <section class="ctl">
+    <div class="read">
+      <div class="ppm"><span id="ppm">650</span><small>ppm</small></div>
+      <div class="trend" id="trend"></div>
+      <div class="state" id="state">Calm</div>
+    </div>
+    <input type="range" id="co2" min="400" max="2600" step="10" value="650" aria-label="Sensor CO2 ppm">
+    <div>
+      <div class="scale"></div>
+      <div class="ticks" id="ticks"></div>
+    </div>
+    <div class="presets" id="presets"></div>
+    <p class="note">The sensor measures every 5 s, as on the board. Every colour, level, brightness and sway is a setting on the control page.</p>
+  </section>
+</main>
+
+<script>
+// ---- the same maths as src/main.cpp, default settings ----
+const S = { tOrange: 1250, tRed: 1500, brightCalm: 55, brightOrange: 80, brightRed: 140,
+  swayCalm: .45, swayOrange: .5, swayRed: .7, colourWave: .15, swayTimeCalm: 3.5, swayTimeOrange: 2.5, swayTimeRed: 1.4, reaction: .35 };
+const lin = h => [h>>16, (h>>8)&255, h&255].map(c => Math.pow(c/255, 2.2));
+const mix = (a,b,t) => a.map((v,i) => v + (b[i]-v)*t);
+const scale = (a,k) => a.map(v => v*k);
+const c01 = x => x<0?0:x>1?1:x;
+const sm = (e0,e1,x) => { const t = c01((x-e0)/(e1-e0)); return t*t*(3-2*t); };
+const perceived = v => Math.pow(c01(v), 2.2);
+const ease = (cur, target, dt, tau) => cur + (target-cur)*(1-Math.exp(-dt/tau));
+const GRAD = [0xFF7A00, 0xFF3A2E, 0xFF4FB0, 0xA065FF, 0x5B7CFF].map(lin), MAP = 'XX-XXXXXX', ORANGE = lin(0xFF6A00), RED = lin(0xFF0A0A);
+
+let sensor = 650, sensorAt = -10, raw = 650, shown = 650, depth = .45, hz = 1/3.5, phase = 0, start = null, last = null;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const slider = document.getElementById('co2');
+slider.addEventListener('input', () => sensor = +slider.value);
+const maxB = Math.max(S.brightCalm, S.brightOrange, S.brightRed);
+
+function frame(ts){
+  if (start===null) { start = last = ts; }
+  const t = (ts-start)/1000; const dt = Math.min(.1, (ts-last)/1000); last = ts;
+  if (t - sensorAt >= 5) { raw = sensor; sensorAt = t; }
+  shown = ease(shown, raw, dt, S.reaction);
+  const p = shown;
+  const o = sm(S.tOrange-60, S.tOrange+20, p), r = sm(S.tRed-40, S.tRed+40, p);
+  const byLook = (a,b,c) => { const v = a + (b-a)*o; return v + (c-v)*r; };
+  const g = x => Math.pow(x/255, 1/2.2);
+  const bright = 255*Math.pow(byLook(g(S.brightCalm), g(S.brightOrange), g(S.brightRed)), 2.2);
+  const view = bright / maxB;
+  depth = ease(depth, byLook(S.swayCalm, S.swayOrange, S.swayRed), dt, .8);
+  hz = ease(hz, byLook(1/S.swayTimeCalm, 1/S.swayTimeOrange, 1/S.swayTimeRed), dt, .8);
+  phase = (phase + dt*hz) % 1;
+  const wake = sm(0,1.5,t);
+
+  ctx.fillStyle = '#050408'; ctx.fillRect(0,0,720,720);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let row=0; row<3; row++) for (let col=0; col<3; col++){
+    if (MAP[row*3+col] !== 'X') continue;
+    const home = [.38, 0, 0, .78, .40, .34, 1, .92, .80][row*3+col];
+    const yy0 = (2-row) + .15*col, L = 4.6;
+    const d = ((yy0 - (phase*L - 1.3) + L*1.5) % L) - L*.5;
+    const crest = Math.exp(-(d*d)/(2*.75*.75));
+    let u = home - S.colourWave*crest; if (u < 0) u = -u; if (u > 1) u = 2-u;
+    const xx = u*4, i = xx >= 4 ? 3 : Math.floor(xx); let f = xx - i; f = f*f*(3-2*f);
+    const calm = mix(GRAD[i], GRAD[i+1], f);
+    const c = mix(mix(mix(calm, ORANGE, o), RED, r), [1,1,1], .18*crest*depth);
+    const out = scale(c, perceived((1-depth) + depth*crest) * wake * view);
+    const rgb = out.map(v => Math.round(255*Math.pow(c01(v), 1/2.2)));
+    const x = 140 + col*220, y = 140 + row*220;
+    const gr = ctx.createRadialGradient(x,y,0,x,y,120);
+    const lum = Math.max(...out);
+    gr.addColorStop(0, `rgba(${rgb},1)`); gr.addColorStop(.18, `rgba(${rgb},.9)`);
+    gr.addColorStop(.45, `rgba(${rgb},${.35*Math.min(1,lum*2+.2)})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = gr; ctx.fillRect(x-120,y-120,240,240);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  document.getElementById('ppm').textContent = Math.round(p);
+  const st = document.getElementById('state');
+  const V = r > .5 ? ['Red','#ff3b30'] : o > .5 ? ['Orange','#ff7a1a'] : ['Calm','#b07cff'];
+  st.textContent = V[0]; st.style.color = V[1];
+  document.getElementById('trend').textContent = 'LEDs ' + Math.round(bright/2.55) + '%';
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+const ticks = document.getElementById('ticks');
+[[400,'400'],[1250,'1250'],[1500,'1500'],[2600,'2600']].forEach(([v,l]) => {
+  const s = document.createElement('span'); s.textContent = l; s.style.left = ((v-400)/2200*100) + '%';
+  if (v===400) s.style.transform='none'; if (v===2600) s.style.transform='translateX(-100%)'; ticks.appendChild(s); });
+const presets = document.getElementById('presets');
+[[700,'Fresh 700'],[1100,'1100'],[1250,'1250'],[1400,'1400'],[1600,'1600'],[2200,'2200']].forEach(([v,l]) => {
+  const b = document.createElement('button'); b.textContent = l; b.id = 'p'+v;
+  b.onclick = () => { slider.value = v; sensor = v; }; presets.appendChild(b); });
+</script>

@@ -1,0 +1,11 @@
+# Build output
+.pio/
+.vscode/
+.DS_Store
+
+# Atech's driver library and the generated serial/WiFi link come from private
+# Atech repositories. They stay on this machine and are never published.
+lib/
+src/transport.cpp
+src/transport.h
+src/wifi_gateway.h
